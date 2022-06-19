@@ -2,6 +2,8 @@
 # MI BAND
 
 [How to create your own app to connect with Mi Band](https://medium.com/@jjoao.vitor/how-to-create-your-own-app-to-connect-with-mi-band-524a439ac71a)
+
+### MI BAND AUTHENTIFICATION
 ```javascript
 manager.startDeviceScan(null, null, async(error, newDevice) => {
 		if (error) {				
@@ -99,6 +101,81 @@ const sendEncryptedKey = async(characteristic,bluetoothKey,device) => { // STEP 
 	.catch((e)=>{
 		console.log(e)
 	})
+}
+
+```
+
+
+## Sending messages to your band
+
+Notifications on the band looks like this, a bunch of “Sent Write Command”, the number of characters the band can receive is limited, so it splits the message, that is “Robson Pereira enviou uma solicitação de amizade para você”, with Facebook as title.
+
+Here are the five write commands:
+
+00 00 00 fa 0010 01 03 46 61 63 65 62 6f 6f 6b 00 52 6f 62 73 6f
+
+00 40 01 6e 0010 20 50 65 72 65 69 72 61 20 65 6e 76 69 6f 75 20
+
+00 40 02 75 0010 6d 61 20 73 6f 6c 69 63 69 74 61 c3 a7 c3 a3 6f
+
+00 40 03 20 0010 64 65 20 61 6d 69 7a 61 64 65 20 70 61 72 61 20
+
+00 80 04 76 0010 6f 63 c3 aa 2e 00 46 61 63 65 62 6f 6f 6b 00
+
+What does these numbers have in common? Yes, they have some characters that tells the band it’s a notification, and have one number that tells which part of the notification it is, so the band can organize the pieces and show the wanted message.
+
+The first bold digit, tells wheter it’s the beginning of the notification “00”, the middle “40” or the end “80”.
+
+Other thing is, as I observed, the messages always have a : character to say things like “My app says: message”, it’s a 0 on ASCII.
+
+And the title is wrapped by two 0s on ASCII, on the end of the message
+
+I believe there’s a way to do this in a different way, but this met my requirements
+
+After realizing this things, and the size limit, it gets a little easier to send the message:
+
+```javascript
+export const sendMessage = async(device,message) => {	
+	var name = stringToASCII(message)	
+	const title = stringToASCII('Title of message')	
+	var messageASC = stringToASCII('My app says')	
+	messageASC = concatArrays(messageASC,[0,32])    //Here it puts ": "	
+	messageASC = concatArrays(messageASC,name)	// My message
+	messageASC = concatArrays([0,0,250,1,3],messageASC)	//Adding a few characters needed
+	messageASC = concatArrays(messageASC,[0])	// 0 before title
+	messageASC = concatArrays(messageASC,title)	// title
+	messageASC = concatArrays(messageASC,[0]) // 0 after title	
+		
+	var iterator=0, counter = 0;	
+	let messagePart;
+	while( iterator < messageASC.length){   // It's breaking the message in pieces, so the band can receive them
+		if(counter == 0){	
+			if(messageASC.length - iterator > 19){	
+				messagePart = concatArrays([0],messageASC.slice(iterator,iterator+19))	
+				await device.writeCharacteristicWithoutResponseForService('0000fee0-0000-1000-8000-00805f9b34fb','00000020-0000-3512-2118-0009af100700',arrayToBase64(messagePart))	
+				iterator +=19	
+			}	
+			else{	
+				messagePart = concatArrays([0],messageASC.slice(iterator))	
+				await device.writeCharacteristicWithoutResponseForService('0000fee0-0000-1000-8000-00805f9b34fb','00000020-0000-3512-2118-0009af100700',arrayToBase64(messagePart))	
+				iterator = messageASC.length	
+			}	
+		}	
+		else {	
+			if(messageASC.length - iterator > 17){				
+				messagePart = concatArrays([0,64,counter],messageASC.slice(iterator,iterator+17))	
+				await device.writeCharacteristicWithoutResponseForService('0000fee0-0000-1000-8000-00805f9b34fb','00000020-0000-3512-2118-0009af100700',arrayToBase64(messagePart))	
+				iterator +=17	
+			}	
+			else{	
+				messagePart = concatArrays([0,128,counter],messageASC.slice(iterator))	
+				await device.writeCharacteristicWithoutResponseForService('0000fee0-0000-1000-8000-00805f9b34fb','00000020-0000-3512-2118-0009af100700',arrayToBase64(messagePart))	
+				iterator = messageASC.length	
+			}	
+		}	
+			
+		counter++	
+	}	
 }
 
 ```
